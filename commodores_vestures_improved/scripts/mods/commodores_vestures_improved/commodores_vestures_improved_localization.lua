@@ -1,6 +1,5 @@
 local mod = get_mod("commodores_vestures_improved")
-mod.version = "1.6.14"
-mod:info("Commodore's Vestures Improved is installed, using version: " .. tostring(mod.version))
+local gradient_text = mod:io_dofile("commodores_vestures_improved/scripts/mods/commodores_vestures_improved/utils/gradient_text")
 
 local colours = {
 	title = "200,140,20",
@@ -72,48 +71,16 @@ mod:add_global_localize_strings({
 	},
 })
 
-local function lerp(a, b, t)
-	return a + (b - a) * t
-end
+local title_colour = colours.title
 
-local function utf8_chars(s)
-	local chars = {}
-	for char in string.gmatch(s, "[%z\1-\127\194-\244][\128-\191]*") do
-		table.insert(chars, char)
-	end
-	return chars
-end
-
-mod.gradientText = function(text, startColor, endColor, colorSpaces)
-	local result = ""
-	local chars = utf8_chars(text)
-	local visibleIndex = 0
-
-	for _, char in ipairs(chars) do
-		if colorSpaces or char ~= " " then
-			visibleIndex = visibleIndex + 1
-		end
+mod.gradientText = function(text, start_colour, end_colour, colour_spaces)
+	if type(gradient_text) ~= "function" then
+		return text
 	end
 
-	local currentIndex = 0
+	local gradient = gradient_text(text, start_colour, end_colour, colour_spaces) or ""
 
-	for _, char in ipairs(chars) do
-		if not colorSpaces and char == " " then
-			result = result .. char
-		else
-			currentIndex = currentIndex + 1
-			local t = (visibleIndex <= 1) and 0 or (currentIndex - 1) / (visibleIndex - 1)
-
-			local r = math.floor(lerp(startColor[1], endColor[1], t))
-			local g = math.floor(lerp(startColor[2], endColor[2], t))
-			local b = math.floor(lerp(startColor[3], endColor[3], t))
-
-			result = result .. string.format("{#color(%d,%d,%d)}%s", r, g, b, char)
-		end
-	end
-
-	result = "{#color(" .. colours.title .. ")} " .. result .. "{#reset()}"
-	return result
+	return "{#color(" .. title_colour .. ")} " .. gradient .. "{#reset()}"
 end
 
 local mod_name = {
@@ -137,11 +104,6 @@ mod.localisation = {
 			.. colours.text
 			.. ")}Alfthebigheaded\n"
 			.. "{#color("
-			.. colours.subtitle
-			.. ")}Version: {#color("
-			.. colours.text
-			.. ")}"
-			.. mod.version
 			.. "{#reset()}",
 		ru = "Commodore's Vestures Improved - Добавляет ряд полезных функций в премиум-магазин «Одеяние от Командора». В том числе позволяет вам предварительно просматривать наборы и отображать предметы прямо на ваших персонажах, без необходимости повторно входить в магазин нужным классом.",
 		["zh-cn"] = "为「准将的服装」提供一系列QOL（生活质量）功能。包含预览同捆包及直接在角色身上展示物品，且无须以正确的职业重新进入商店。",
@@ -195,16 +157,18 @@ mod.localisation = {
 }
 
 mod.toggle_pizazz = function()
-	for key, values in pairs(mod.localisation) do
-		if key == "mod_name" then
-			for language, text in pairs(values) do
-				if mod:get("mod_name_pizazz_toggle") then
-					mod.localisation[key][language] = mod.localisation["mod_name_pizazz"][language]
-				else
-					mod.localisation[key][language] = mod.localisation["mod_name_boring"][language]
-				end
-			end
-		end
+	local source = mod.localisation.mod_name_boring
+
+	if mod:get("mod_name_pizazz_toggle") ~= false then
+		source = mod.localisation.mod_name_pizazz
+	end
+
+	if type(source) ~= "table" then
+		return
+	end
+
+	for language, name in pairs(source) do
+		mod.localisation.mod_name[language] = name
 	end
 end
 
