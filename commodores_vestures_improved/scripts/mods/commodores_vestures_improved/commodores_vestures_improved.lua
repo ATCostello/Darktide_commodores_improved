@@ -22,40 +22,32 @@ local CosmeticsInspectViewDefinitions =
 	require("scripts/ui/views/cosmetics_inspect_view/cosmetics_inspect_view_definitions")
 local UIWidgetGrid = require("scripts/ui/widget_logic/ui_widget_grid")
 local ViewElementInputLegend = require("scripts/ui/view_elements/view_element_input_legend/view_element_input_legend")
-local PlayerCharacterConstants = require("scripts/settings/player_character/player_character_constants")
 
 local selected_profile
 local hide_equipment = false
 local view_whole_bundle = true
 
-local available_companions = {
-	companion_dog = "slot_companion_gear_full",
-}
-local COMPANION_SLOTS_BY_BREED = {}
-local COMPANION_BREED_BY_SLOT = {}
-local COMPANION_SLOTS = {}
+local function contains_value(search, t)
+	if type(t) ~= "table" then
+		return false
+	end
 
-for breed, main_slot in pairs(available_companions) do
-	local slot_depedencies = PlayerCharacterConstants.slot_configuration[main_slot].slot_dependencies
-
-	COMPANION_SLOTS_BY_BREED[breed] = {
-		[main_slot] = true,
-	}
-	COMPANION_BREED_BY_SLOT[main_slot] = breed
-	COMPANION_SLOTS[main_slot] = true
-
-	if slot_depedencies then
-		for i = 1, #slot_depedencies do
-			local slot_depedency = slot_depedencies[i]
-
-			COMPANION_SLOTS_BY_BREED[breed] = {
-				[slot_depedency] = true,
-			}
-			COMPANION_BREED_BY_SLOT[slot_depedency] = breed
-			COMPANION_SLOTS[slot_depedency] = true
+	for _, entry in pairs(t) do
+		if entry == search then
+			return true
 		end
 	end
+
+	return false
 end
+
+local INSPECTABLE_ITEM_TYPES = {
+	"WEAPON_SKIN",
+	"GEAR_EXTRA_COSMETIC",
+	"GEAR_HEAD",
+	"GEAR_LOWERBODY",
+	"GEAR_UPPERBODY",
+}
 
 -- Grab all account operatives on load
 mod:hook_safe(CLASS.StoreView, "on_enter", function(self)
@@ -105,42 +97,6 @@ mod:hook_require("scripts/ui/views/cosmetics_inspect_view/cosmetics_inspect_view
 		},
 	}
 end)
-local Personalities = require("scripts/settings/character/personalities")
-local VoiceFxPresetSettings = require("scripts/settings/dialogue/voice_fx_preset_settings")
-
---[[
-CosmeticsInspectView.cb_preview_voice = function(self)
-	local voice_fx_preset_key = self._preview_item.__master_item.voice_fx_preset
-
-
-	local voice_fx_preset_rtcp = VoiceFxPresetSettings[voice_fx_preset_key]
-	if not voice_fx_preset_key then
-		return
-	end
-	local personality_key = table.nested_get(self, "_preview_profile", "lore", "backstory", "personality")
-	local personality_settings = Personalities[personality_key]
-	local sound_event = personality_settings and personality_settings.preview_sound_event
-
-	if not sound_event then
-		return
-	end
-
-	local ui_world = Managers.ui:world()
-	local wwise_world = Managers.world:wwise_world(ui_world)
-
-	if not wwise_world then
-		return
-	end
-
-	self:_stop_current_voice()
-
-	local source = WwiseWorld.make_auto_source(wwise_world, Vector3.zero())
-
-	WwiseWorld.set_source_parameter(wwise_world, source, "voice_fx_preset", voice_fx_preset_rtcp)
-
-	self._sound_event_id = WwiseWorld.trigger_resource_event(wwise_world, sound_event, source)
-end]]
-
 CosmeticsInspectView._setup_item_description = function(self, description_text, restriction_text, property_text)
 	local widgets_by_name = self._widgets_by_name
 	local description_background = widgets_by_name.description_background
@@ -992,19 +948,12 @@ mod.cycle_preview_operative = function(self)
 	end
 
 	if allowed_archetypes then
-		local find_in_table = function(search, table)
-			for x, y in pairs(table) do
-				if y == search then
-					return true
-				end
-			end
-			return false
-		end
-
 		local allowed_profiles = {}
 		if current_profiles then
 			for i, profile in pairs(current_profiles) do
-				if find_in_table(profile.archetype.name, allowed_archetypes) then
+				local archetype_name = profile and profile.archetype and profile.archetype.name
+
+				if contains_value(archetype_name, allowed_archetypes) then
 					allowed_profiles[#allowed_profiles + 1] = profile
 				end
 			end
@@ -1119,19 +1068,12 @@ mod.has_multiple_operatives = function(self)
 			local allowed_archetypes = item.archetypes
 			local allowed_characters = {}
 
-			local find_in_table = function(search, table)
-				for x, y in pairs(table) do
-					if y == search then
-						return true
-					end
-				end
-				return false
-			end
-
 			if allowed_archetypes then
 				if current_profiles then
 					for i, profile in pairs(current_profiles) do
-						if find_in_table(profile.archetype.name, allowed_archetypes) then
+						local archetype_name = profile and profile.archetype and profile.archetype.name
+
+						if contains_value(archetype_name, allowed_archetypes) then
 							allowed_characters[#allowed_characters + 1] = profile
 						end
 					end
@@ -1165,19 +1107,12 @@ mod.has_multiple_operatives = function(self)
 		local allowed_archetypes = item.archetypes
 		local allowed_characters = {}
 
-		local find_in_table = function(search, table)
-			for x, y in pairs(table) do
-				if y == search then
-					return true
-				end
-			end
-			return false
-		end
-
 		if allowed_archetypes then
 			if current_profiles then
 				for i, profile in pairs(current_profiles) do
-					if find_in_table(profile.archetype.name, allowed_archetypes) then
+					local archetype_name = profile and profile.archetype and profile.archetype.name
+
+					if contains_value(archetype_name, allowed_archetypes) then
 						allowed_characters[#allowed_characters + 1] = profile
 					end
 				end
@@ -1214,21 +1149,7 @@ local ANIMATION_SLOTS_MAP = {
 }
 
 StoreItemDetailView._should_show_inspect = function(self, element)
-	local _inspect_on_multiple = {
-		"WEAPON_SKIN",
-		"GEAR_EXTRA_COSMETIC",
-		"GEAR_HEAD",
-		"GEAR_LOWERBODY",
-		"GEAR_UPPERBODY",
-	}
-	local _inspect_on_single = {
-		"WEAPON_SKIN",
-		"GEAR_EXTRA_COSMETIC",
-		"GEAR_HEAD",
-		"GEAR_LOWERBODY",
-		"GEAR_UPPERBODY",
-	}
-
+	local appropriate_list = INSPECTABLE_ITEM_TYPES
 	local offer = element.offer
 	local is_bundle = not not offer.bundleInfo
 
@@ -1243,8 +1164,6 @@ StoreItemDetailView._should_show_inspect = function(self, element)
 		return false
 	end
 
-	local multiple_items = #self._items > 1
-	local appropriate_list = multiple_items and _inspect_on_multiple or _inspect_on_single
 
 	return table.array_contains(appropriate_list, item_type)
 end
@@ -1284,21 +1203,7 @@ StoreItemDetailView.show_toggle_equipment = function(self)
 end
 
 mod.show_toggle_equipment = function(self, element)
-	local _inspect_on_multiple = {
-		"WEAPON_SKIN",
-		"GEAR_EXTRA_COSMETIC",
-		"GEAR_HEAD",
-		"GEAR_LOWERBODY",
-		"GEAR_UPPERBODY",
-	}
-	local _inspect_on_single = {
-		"WEAPON_SKIN",
-		"GEAR_EXTRA_COSMETIC",
-		"GEAR_HEAD",
-		"GEAR_LOWERBODY",
-		"GEAR_UPPERBODY",
-	}
-
+	local appropriate_list = INSPECTABLE_ITEM_TYPES
 	local offer = element.offer
 	local is_bundle = not not offer.bundleInfo
 
@@ -1313,8 +1218,6 @@ mod.show_toggle_equipment = function(self, element)
 		return false
 	end
 
-	local multiple_items = #self._items > 1
-	local appropriate_list = multiple_items and _inspect_on_multiple or _inspect_on_single
 
 	return table.array_contains(appropriate_list, item_type)
 end
@@ -1327,7 +1230,7 @@ StoreItemDetailView.show_toggle_view_bundle = function(self)
 	mod.show_toggle_view_bundle(self)
 end
 
-local parent_bundle_offer = {}
+local parent_bundle_offer
 mod.show_toggle_view_bundle = function(self, element)
 	local offer = element.offer
 	local is_bundle = not not offer.bundleInfo
@@ -1347,10 +1250,10 @@ mod.show_toggle_view_bundle = function(self, element)
 				if isInParentBundle then
 					return true
 				else
-					parent_bundle_offer = {}
+					parent_bundle_offer = nil
 				end
 			else
-				parent_bundle_offer = {}
+				parent_bundle_offer = nil
 			end
 		end
 		return false
