@@ -1,5 +1,6 @@
 local mod = get_mod("commodores_vestures_improved")
-local gradient_text = mod:io_dofile("commodores_vestures_improved/scripts/mods/commodores_vestures_improved/utils/gradient_text")
+local gradient_text =
+	mod:io_dofile("commodores_vestures_improved/scripts/mods/commodores_vestures_improved/utils/gradient_text")
 
 local colours = {
 	title = "200,140,20",

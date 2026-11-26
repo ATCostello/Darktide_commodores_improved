@@ -22,8 +22,9 @@ local legend_inputs = {
 		display_name = "loc_rotate",
 		input_action = "navigate_controller_right",
 		visibility_function = function(parent)
-			return not parent._using_cursor_navigation and (parent._is_dummy_showing or parent._is_weapon_showing) and
-			not parent._aquilas_showing
+			return not parent._using_cursor_navigation
+				and (parent._is_dummy_showing or parent._is_weapon_showing)
+				and not parent._aquilas_showing
 		end,
 	},
 	{
@@ -41,13 +42,15 @@ local legend_inputs = {
 		on_pressed_callback = "cb_on_weapon_skin_preview_pressed",
 		display_name = weapon_preview_skin_off,
 		visibility_function = function(parent, id)
-			local display_name = parent._weapon_preview_show_original and weapon_preview_skin_on or
-			weapon_preview_skin_off
+			local display_name = parent._weapon_preview_show_original and weapon_preview_skin_on
+				or weapon_preview_skin_off
 
 			parent._input_legend_element:set_display_name(id, display_name)
 
-			return parent._selected_element and parent._selected_element.item and
-			parent._selected_element.item.item_type == "WEAPON_SKIN" and not parent._aquilas_showing
+			return parent._selected_element
+				and parent._selected_element.item
+				and parent._selected_element.item.item_type == "WEAPON_SKIN"
+				and not parent._aquilas_showing
 		end,
 	},
 	{
@@ -121,9 +124,8 @@ local legend_inputs = {
 		visibility_function = function(parent, id)
 			return parent._valid_bundle and not parent._weapon_preview
 		end,
-	}
+	},
 }
-
 
 local scenegraph_definition = {
 	side_panel_area = {
@@ -139,9 +141,8 @@ local scenegraph_definition = {
 			-200,
 			1,
 		},
-	}
+	},
 }
-
 
 local legend_inputs_cosmetics_inspect_view = {
 	{
@@ -184,17 +185,16 @@ local legend_inputs_cosmetics_inspect_view = {
 		input_action = "hotkey_menu_special_2",
 		on_pressed_callback = "cb_on_camera_zoom_toggled",
 		visibility_function = function(parent, id)
-				local display_name = parent._camera_zoomed_in and menu_zoom_out or menu_zoom_in
+			local display_name = parent._camera_zoomed_in and menu_zoom_out or menu_zoom_in
 
-				parent._input_legend_element:set_display_name(id, display_name)
+			parent._input_legend_element:set_display_name(id, display_name)
 
-				local visible = true
-				if parent.hide_character and parent.hide_character == true then
-					visible = false
-				end
+			local visible = true
+			if parent.hide_character and parent.hide_character == true then
+				visible = false
+			end
 
-				return visible
-
+			return visible
 		end,
 	},
 	{
@@ -217,10 +217,10 @@ local legend_inputs_cosmetics_inspect_view = {
 			end
 			return parent:has_multiple_operatives()
 		end,
-	}
+	},
 }
 return {
 	legend_inputs = legend_inputs,
 	legend_inputs_cosmetics_inspect_view = legend_inputs_cosmetics_inspect_view,
-	scenegraph_definition = scenegraph_definition
+	scenegraph_definition = scenegraph_definition,
 }

@@ -1164,7 +1164,6 @@ StoreItemDetailView._should_show_inspect = function(self, element)
 		return false
 	end
 
-
 	return table.array_contains(appropriate_list, item_type)
 end
 
@@ -1217,7 +1216,6 @@ mod.show_toggle_equipment = function(self, element)
 	if not item_type then
 		return false
 	end
-
 
 	return table.array_contains(appropriate_list, item_type)
 end
