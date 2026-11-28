@@ -22,6 +22,9 @@ local legend_inputs = {
 		display_name = "loc_rotate",
 		input_action = "navigate_controller_right",
 		visibility_function = function(parent)
+			if not parent then
+				return false
+			end
 			return not parent._using_cursor_navigation
 				and (parent._is_dummy_showing or parent._is_weapon_showing)
 				and not parent._aquilas_showing
@@ -33,6 +36,9 @@ local legend_inputs = {
 		input_action = "hotkey_item_inspect",
 		on_pressed_callback = "cb_on_inspect_pressed",
 		visibility_function = function(parent)
+			if not parent then
+				return false
+			end
 			return not parent._aquilas_showing and parent._valid_inspect
 		end,
 	},
@@ -42,10 +48,15 @@ local legend_inputs = {
 		on_pressed_callback = "cb_on_weapon_skin_preview_pressed",
 		display_name = weapon_preview_skin_off,
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			local display_name = parent._weapon_preview_show_original and weapon_preview_skin_on
 				or weapon_preview_skin_off
 
-			parent._input_legend_element:set_display_name(id, display_name)
+			if parent and parent._input_legend_element then
+				parent._input_legend_element:set_display_name(id, display_name)
+			end
 
 			return parent._selected_element
 				and parent._selected_element.item
@@ -59,9 +70,14 @@ local legend_inputs = {
 		on_pressed_callback = "cb_on_preview_with_gear_toggled",
 		display_name = menu_preview_with_gear_off,
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			local display_name = parent._previewed_with_gear and menu_preview_with_gear_off or menu_preview_with_gear_on
 
-			parent._input_legend_element:set_display_name(id, display_name)
+			if parent and parent._input_legend_element then
+				parent._input_legend_element:set_display_name(id, display_name)
+			end
 
 			return parent._can_preview_with_gear and parent._selected_element and not parent._aquilas_showing
 		end,
@@ -72,6 +88,9 @@ local legend_inputs = {
 		input_action = "hotkey_menu_special_2",
 		on_pressed_callback = "cb_on_camera_zoom_toggled",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			if parent:_can_zoom() and not parent._aquilas_showing then
 				local display_name = parent._camera_zoomed_in and menu_zoom_out or menu_zoom_in
 				local input_legend = parent:_element("input_legend")
@@ -92,6 +111,9 @@ local legend_inputs = {
 		input_action = "hotkey_item_inspect",
 		on_pressed_callback = "cb_preview_voice",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			return parent:_can_preview_voice()
 		end,
 	},
@@ -101,6 +123,9 @@ local legend_inputs = {
 		input_action = "cycle_chat_channel",
 		on_pressed_callback = "cycle_preview_operative",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			if parent._previewed_with_gear == false then
 				return false
 			end
@@ -113,6 +138,9 @@ local legend_inputs = {
 		input_action = "character_create_randomize",
 		on_pressed_callback = "toggle_equipment",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			return parent._valid_equipment and not parent._weapon_preview
 		end,
 	},
@@ -122,6 +150,9 @@ local legend_inputs = {
 		input_action = "hotkey_toggle_item_tooltip",
 		on_pressed_callback = "toggle_view_bundle",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			return parent._valid_bundle and not parent._weapon_preview
 		end,
 	},
@@ -157,9 +188,14 @@ local legend_inputs_cosmetics_inspect_view = {
 		on_pressed_callback = "cb_on_preview_with_gear_toggled",
 		display_name = menu_preview_with_gear_off,
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			local display_name = parent._previewed_with_gear and menu_preview_with_gear_off or menu_preview_with_gear_on
 
-			parent._input_legend_element:set_display_name(id, display_name)
+			if parent and parent._input_legend_element then
+				parent._input_legend_element:set_display_name(id, display_name)
+			end
 
 			local visible = parent:_can_preview()
 			if parent.hide_character and parent.hide_character == true then
@@ -176,6 +212,9 @@ local legend_inputs_cosmetics_inspect_view = {
 		on_pressed_callback = "cb_on_weapon_swap_pressed",
 		store_appearance_option = true,
 		visibility_function = function(parent)
+			if not parent then
+				return false
+			end
 			return parent:_can_swap_weapon()
 		end,
 	},
@@ -185,9 +224,14 @@ local legend_inputs_cosmetics_inspect_view = {
 		input_action = "hotkey_menu_special_2",
 		on_pressed_callback = "cb_on_camera_zoom_toggled",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			local display_name = parent._camera_zoomed_in and menu_zoom_out or menu_zoom_in
 
-			parent._input_legend_element:set_display_name(id, display_name)
+			if parent and parent._input_legend_element then
+				parent._input_legend_element:set_display_name(id, display_name)
+			end
 
 			local visible = true
 			if parent.hide_character and parent.hide_character == true then
@@ -203,6 +247,9 @@ local legend_inputs_cosmetics_inspect_view = {
 		input_action = "hotkey_item_inspect",
 		on_pressed_callback = "cb_preview_voice",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			return parent:_can_preview_voice()
 		end,
 	},
@@ -212,6 +259,9 @@ local legend_inputs_cosmetics_inspect_view = {
 		input_action = "cycle_chat_channel",
 		on_pressed_callback = "cycle_preview_operative",
 		visibility_function = function(parent, id)
+			if not parent then
+				return false
+			end
 			if parent._previewed_with_gear == false then
 				return false
 			end

@@ -6,18 +6,13 @@ local Definitions = mod:io_dofile(
 
 local Archetypes = require("scripts/settings/archetype/archetypes")
 local UIWidget = require("scripts/managers/ui/ui_widget")
-local UIFonts = require("scripts/managers/ui/ui_fonts")
 local StoreItemDetailView = require("scripts/ui/views/store_item_detail_view/store_item_detail_view")
 local StoreItemDetailViewDefinitions =
 	require("scripts/ui/views/store_item_detail_view/store_item_detail_view_definitions")
 local CosmeticsInspectView = require("scripts/ui/views/cosmetics_inspect_view/cosmetics_inspect_view")
-local UIRenderer = require("scripts/managers/ui/ui_renderer")
-local ScriptWorld = require("scripts/foundation/utilities/script_world")
 local current_profiles = nil
 local ItemUtils = require("scripts/utilities/items")
 local ProfileUtils = require("scripts/utilities/profile_utils")
-local ScriptCamera = require("scripts/foundation/utilities/script_camera")
-local UIProfileSpawner = require("scripts/managers/ui/ui_profile_spawner")
 local CosmeticsInspectViewDefinitions =
 	require("scripts/ui/views/cosmetics_inspect_view/cosmetics_inspect_view_definitions")
 local UIWidgetGrid = require("scripts/ui/widget_logic/ui_widget_grid")
@@ -26,6 +21,7 @@ local ViewElementInputLegend = require("scripts/ui/view_elements/view_element_in
 local selected_profile
 local hide_equipment = false
 local view_whole_bundle = true
+local refreshing_profiles = false
 
 local function contains_value(search, t)
 	if type(t) ~= "table" then
@@ -39,6 +35,66 @@ local function contains_value(search, t)
 	end
 
 	return false
+end
+
+local function preview_item(self)
+	local items = self._items
+
+	if items and items[1] then
+		local item = items[1].item or items[1].real_item
+
+		if item then
+			return item.__master_item or item
+		end
+	end
+
+	local context = self._context
+
+	if context and context.preview_item then
+		return context.preview_item
+	end
+
+	return self._preview_item
+end
+
+local function equip_preview_item(mannequin_loadout, gear_loadout, item)
+	if not item then
+		return
+	end
+
+	local slot_name = item.slots and item.slots[1]
+
+	if not slot_name then
+		return
+	end
+
+	if mannequin_loadout then
+		mannequin_loadout[slot_name] = item
+	end
+
+	if gear_loadout then
+		gear_loadout[slot_name] = item
+	end
+end
+
+local function count_allowed_profiles(archetypes)
+	if not archetypes then
+		return 0
+	end
+
+	local count = 0
+	local num_profiles = current_profiles and #current_profiles or 0
+
+	for i = 1, num_profiles do
+		local profile = current_profiles[i]
+		local archetype_name = profile and profile.archetype and profile.archetype.name
+
+		if contains_value(archetype_name, archetypes) then
+			count = count + 1
+		end
+	end
+
+	return count
 end
 
 local INSPECTABLE_ITEM_TYPES = {
@@ -99,7 +155,13 @@ mod:hook_require("scripts/ui/views/cosmetics_inspect_view/cosmetics_inspect_view
 end)
 CosmeticsInspectView._setup_item_description = function(self, description_text, restriction_text, property_text)
 	local widgets_by_name = self._widgets_by_name
-	local description_background = widgets_by_name.description_background
+	local description_background = widgets_by_name and widgets_by_name.description_background
+	local scenegraph = self._ui_scenegraph and self._ui_scenegraph.description_grid
+	local max_width = scenegraph and scenegraph.size and scenegraph.size[1]
+
+	if not description_background or not description_background.content or type(max_width) ~= "number" then
+		return
+	end
 
 	description_background.content.visible = false
 
@@ -113,31 +175,39 @@ CosmeticsInspectView._setup_item_description = function(self, description_text, 
 
 	local widgets = {}
 	local alignment_widgets = {}
+	local num_widgets = 0
 	local scenegraph_id = "description_content_pivot"
-	local max_width = self._ui_scenegraph.description_grid.size[1]
 
 	local function _add_text_widget(pass_template, text)
 		local widget_definition = UIWidget.create_definition(pass_template, scenegraph_id, nil, {
 			max_width,
 			0,
 		})
-		local widget = self:_create_widget(string.format("description_grid_widget_%d", #widgets), widget_definition)
+		local widget = self:_create_widget(string.format("description_grid_widget_%d", num_widgets), widget_definition)
 
-		widget.content.text = text
+		if widget.content then
+			widget.content.text = text
+		end
 
-		local widget_text_style = widget.style.text
-		local _, text_height = self:_text_size(text, widget_text_style, {
-			max_width,
-			math.huge,
-		})
+		local widget_text_style = widget.style and widget.style.text
 
-		widget.content.size[2] = text_height
-		widgets[#widgets + 1] = widget
+		if widget_text_style then
+			local _, text_height = self:_text_size(text, widget_text_style, {
+				max_width,
+				math.huge,
+			})
+
+			if widget.content and widget.content.size then
+				widget.content.size[2] = text_height
+			end
+		end
+
+		num_widgets = num_widgets + 1
+		widgets[num_widgets] = widget
 		alignment_widgets[#alignment_widgets + 1] = widget
 	end
 
 	local function _add_spacing(height)
-		widgets[#widgets + 1] = nil
 		alignment_widgets[#alignment_widgets + 1] = {
 			size = {
 				max_width,
@@ -149,7 +219,7 @@ CosmeticsInspectView._setup_item_description = function(self, description_text, 
 	local desired_spacing = 50
 
 	if description_text then
-		if #widgets > 0 then
+		if num_widgets > 0 then
 			_add_spacing(desired_spacing)
 		end
 
@@ -159,7 +229,7 @@ CosmeticsInspectView._setup_item_description = function(self, description_text, 
 	end
 
 	if property_text then
-		if #widgets > 0 then
+		if num_widgets > 0 then
 			_add_spacing(desired_spacing)
 		end
 
@@ -174,7 +244,7 @@ CosmeticsInspectView._setup_item_description = function(self, description_text, 
 	end
 
 	if restriction_text then
-		if #widgets > 0 then
+		if num_widgets > 0 then
 			_add_spacing(desired_spacing)
 		end
 
@@ -187,23 +257,25 @@ CosmeticsInspectView._setup_item_description = function(self, description_text, 
 
 		desired_spacing = 50
 
-		if #widgets > 0 then
+		if num_widgets > 0 then
 			_add_spacing(desired_spacing)
 		end
 
-		if selected_profile then
+		if
+			selected_profile
+			and selected_profile.archetype
+			and selected_profile.archetype.name
+			and selected_profile.name
+		then
 			_add_text_widget(
 				CosmeticsInspectViewDefinitions.item_sub_title_pass,
 				Utf8.upper(Localize("loc_CVI_currently_showing"))
 			)
 			_add_spacing(10)
-			local text
-
-			local archetype_name = selected_profile.archetype.name
-			local archetype = Archetypes[archetype_name]
+			local archetype = Archetypes[selected_profile.archetype.name]
 			local archetype_symbol = mod.get_archetype_symbol(archetype)
+			local text = string.format("%s %s", archetype_symbol, selected_profile.name)
 
-			text = string.format("%s %s", archetype_symbol, selected_profile.name)
 			_add_text_widget(CosmeticsInspectViewDefinitions.item_text_pass, text)
 		end
 	end
@@ -234,17 +306,19 @@ CosmeticsInspectView._setup_item_description = function(self, description_text, 
 
 	local scrollbar_widget = widgets_by_name.description_scrollbar
 
-	grid:assign_scrollbar(scrollbar_widget, grid_pivot_scenegraph_id, grid_scenegraph_id)
-	grid:set_scrollbar_progress(0)
-	grid:set_scroll_step_length(100)
+	if scrollbar_widget then
+		grid:assign_scrollbar(scrollbar_widget, grid_pivot_scenegraph_id, grid_scenegraph_id)
+		grid:set_scrollbar_progress(0)
+	end
 
+	grid:set_scroll_step_length(100)
 	description_background.content.visible = true
 end
 
 -- For singular store items
 mod:hook_safe(CLASS.StoreItemDetailView, "_present_item", function(self, item, visual_item)
 	-- Do not display character if item is a weapon skin or trinket
-	local item_type = item.item_type
+	local item_type = item and item.item_type
 	local preview_on_player = item_type ~= "WEAPON_RANGED"
 		and item_type ~= "WEAPON_MELEE"
 		and item_type ~= "WEAPON_SKIN"
@@ -255,8 +329,7 @@ mod:hook_safe(CLASS.StoreItemDetailView, "_present_item", function(self, item, v
 	self._valid_equipment = mod.show_toggle_equipment(self, element)
 
 	if preview_on_player then
-		mod.display_cosmetics(self, hide_equipment, nil, visual_item.__master_item)
-	else
+		mod.display_cosmetics(self, hide_equipment, nil, visual_item and (visual_item.__master_item or visual_item))
 	end
 end)
 
@@ -264,11 +337,18 @@ end)
 mod:hook_safe(CLASS.StoreItemDetailView, "_present_bundle", function(self)
 	-- Remove artwork image from bundle
 	local widgets_by_name = self._widgets_by_name
-	local bundle_background_widget = widgets_by_name.bundle_background
-	bundle_background_widget.style.bundle.material_values.texture_map = nil
+	local bundle_background_widget = widgets_by_name and widgets_by_name.bundle_background
 
-	-- hide png overlay of bundle character, so you can see on your actual characters...
-	widgets_by_name.bundle_background.visible = false
+	if bundle_background_widget then
+		local bundle_style = bundle_background_widget.style and bundle_background_widget.style.bundle
+
+		if bundle_style and bundle_style.material_values then
+			bundle_style.material_values.texture_map = nil
+		end
+
+		-- hide png overlay of bundle character, so you can see on your actual characters...
+		bundle_background_widget.visible = false
+	end
 
 	view_whole_bundle = true
 	mod.display_cosmetics(self, hide_equipment)
@@ -278,94 +358,72 @@ mod:hook_safe(CLASS.StoreItemDetailView, "_present_bundle", function(self)
 	self._valid_equipment = mod.show_toggle_equipment(self, element)
 
 	-- change camera to full body view
-	local breed_name = self._presentation_profile and self._presentation_profile.archetype.breed or "human"
 	local default_camera_settings = self:_default_camera_settings()
-	self:_set_initial_viewport_camera_position(default_camera_settings)
+
+	if default_camera_settings then
+		self:_set_initial_viewport_camera_position(default_camera_settings)
+	end
 end)
 
 mod.display_cosmetics = function(self, optional_remove_original_gear, optional_specific_profile, optional_item)
-	-- Display items
-	local item
+	local item = optional_item or preview_item(self)
 
-	-- use passed item if present
-	if optional_item then
-		item = optional_item
-	elseif self._items then
-		if self._items[1].item and self._items[1].item.__master_item then
-			item = self._items[1].item.__master_item
-		elseif self._items[1].item then
-			item = self._items[1].item
-		end
-	elseif self._context and self._context.preview_item then
-		item = self._context.preview_item
+	if not item then
+		return
 	end
 
-	-- Generate character
 	if not self._bundle_data then
 		mod._generate_spawn_profile(self, item, optional_specific_profile)
 	end
 
 	if not self.is_weapon_preview and not self._bundle_data then
-		-- Remove character's original gear if wanted
-		if optional_remove_original_gear then
-			if self._gear_loadout then
-				-- Remove current cosmetics to only show bundle items
-				self._gear_loadout["slot_gear_extra_cosmetic"] = nil
-				self._gear_loadout["slot_gear_upperbody"] = nil
-				self._gear_loadout["slot_gear_lowerbody"] = nil
-				self._gear_loadout["slot_gear_head"] = nil
-			end
+		local mannequin_loadout = self._mannequin_loadout
+		local gear_loadout = self._gear_loadout
+		local items = self._items
+		local num_items = items and #items or 0
+
+		if optional_remove_original_gear and gear_loadout then
+			gear_loadout["slot_gear_extra_cosmetic"] = nil
+			gear_loadout["slot_gear_upperbody"] = nil
+			gear_loadout["slot_gear_lowerbody"] = nil
+			gear_loadout["slot_gear_head"] = nil
 		end
 
 		if view_whole_bundle then
 			if optional_item then
-				local slot_name = item.slots[1]
-				self._mannequin_loadout[slot_name] = item
-				local gear_loadout = self._gear_loadout
-				if gear_loadout then
-					gear_loadout[slot_name] = item
-				end
+				equip_preview_item(mannequin_loadout, gear_loadout, item)
 			else
-				-- Add all bundle items to preview character
-				for i, items in pairs(self._items) do
-					local item = items.item
-					local slot_name = item.slots[1]
-					self._mannequin_loadout[slot_name] = item
-					local gear_loadout = self._gear_loadout
-					if gear_loadout then
-						gear_loadout[slot_name] = item
+				for i = 1, num_items do
+					local item_data = items[i]
+
+					if item_data then
+						equip_preview_item(mannequin_loadout, gear_loadout, item_data.item or item_data.real_item)
 					end
 				end
 			end
 		else
 			local element = self._selected_element
-			for i, items in pairs(self._items) do
-				if items.offer.offerId == element.offer.offerId then
-					local item = items.item
-					local slot_name = item.slots[1]
-					self._mannequin_loadout[slot_name] = item
-					local gear_loadout = self._gear_loadout
-					if gear_loadout then
-						gear_loadout[slot_name] = item
+			local selected_offer = element and element.offer
+
+			if selected_offer then
+				for i = 1, num_items do
+					local item_data = items[i]
+
+					if item_data and item_data.offer and item_data.offer.offerId == selected_offer.offerId then
+						equip_preview_item(mannequin_loadout, gear_loadout, item_data.item or item_data.real_item)
 					end
 				end
 			end
 		end
 
 		-- temporarily remove doggo, so that they don't spawn in with character cosmetics.
-		self._gear_loadout["slot_companion_gear_full"] = nil
+		if gear_loadout then
+			gear_loadout["slot_companion_gear_full"] = nil
+		end
 
 		StoreItemDetailView._setup_side_panel(self)
 	elseif self.is_weapon_preview and not self._bundle_data then
-		local slot_name = item.slots and item.slots[1]
-		if slot_name then
-			self._mannequin_loadout[slot_name] = item
-			local gear_loadout = self._gear_loadout
-			if gear_loadout then
-				gear_loadout[slot_name] = item
-			end
-		end
-
+		equip_preview_item(self._mannequin_loadout, self._gear_loadout, item)
 		CosmeticsInspectView._start_preview_item(self)
 	end
 
@@ -400,8 +458,10 @@ mod.find_profile_by_character_id = function(profiles, profile)
 	end
 
 	for i = 1, #profiles do
-		if profiles[i].character_id == profile.character_id then
-			return profiles[i]
+		local entry = profiles[i]
+
+		if entry and entry.character_id == profile.character_id then
+			return entry
 		end
 	end
 
@@ -415,8 +475,10 @@ mod.find_profile_by_archetype = function(profiles, archetype_name)
 	end
 
 	for i = 1, #profiles do
-		if profiles[i].archetype and profiles[i].archetype.name == archetype_name then
-			return profiles[i]
+		local entry = profiles[i]
+
+		if entry and entry.archetype and entry.archetype.name == archetype_name then
+			return entry
 		end
 	end
 
@@ -425,114 +487,163 @@ end
 
 -- override generate spawn profile to include account's other characters for previewing
 mod._generate_spawn_profile = function(self, item, optional_specific_profile)
-	if item then
-		local player = self:_player()
-		local base_profile = self._preview_profile or player:profile()
-		local profile = ProfileUtils.create_mannequin_profile(item, base_profile)
-
-		self._preview_profile = profile
-		self._mannequin_loadout = profile.loadout
-		self._default_mannequin_loadout = table.clone_instance(self._mannequin_loadout)
-		self._mannequin_profile = table.clone_instance(profile)
-		self._mannequin_profile.loadout = self._mannequin_loadout
-
-		local player_profile = optional_specific_profile
-
-		local played_profile = player:profile()
-
-		if not player_profile then
-			-- Always start on the operative the player currently has selected, so both the preview and the operative cycle begin on the character being played
-			player_profile = mod.find_profile_by_character_id(current_profiles, played_profile) or played_profile
-		end
-
-		-- determine allowed profile strictly
-		local allowed_profiles_list = {}
-		if item.archetypes and current_profiles then
-			for i = 1, #current_profiles do
-				local p = current_profiles[i]
-				if p.archetype and table.contains(item.archetypes, p.archetype.name) then
-					allowed_profiles_list[#allowed_profiles_list + 1] = p
-				end
-			end
-		end
-
-		local chosen_profile = nil
-		if #allowed_profiles_list > 0 then
-			-- prefer currently selected profile if allowed
-			if
-				player_profile
-				and player_profile.archetype
-				and table.contains(item.archetypes, player_profile.archetype.name)
-			then
-				chosen_profile = player_profile
-			end
-			-- prefer currently played profile if allowed and not chosen
-			if
-				not chosen_profile
-				and played_profile
-				and played_profile.archetype
-				and table.contains(item.archetypes, played_profile.archetype.name)
-			then
-				chosen_profile = played_profile
-			end
-			-- prefer one matching item's expected archetype
-			if not chosen_profile and profile.archetype then
-				for i = 1, #allowed_profiles_list do
-					local p = allowed_profiles_list[i]
-					if p.archetype and p.archetype.name == profile.archetype.name then
-						chosen_profile = p
-						break
-					end
-				end
-			end
-			-- fallback to first allowed
-			if not chosen_profile then
-				chosen_profile = allowed_profiles_list[1]
-			end
-		end
-
-		if chosen_profile then
-			local gear_profile = table.clone_instance(chosen_profile)
-			self._default_gear_loadout = table.clone_instance(gear_profile.loadout)
-			self._gear_loadout = table.clone_instance(gear_profile.loadout)
-			gear_profile.loadout = self._gear_loadout
-			gear_profile.character_id = "cosmetics_view_character"
-			self._gear_profile = gear_profile
-			self._can_preview_with_gear = true
-			self._profile = chosen_profile
-			self._presentation_profile = self._profile
-			self._preview_profile = self._profile
-			selected_profile = chosen_profile
-		else
-			self._can_preview_with_gear = false
-			self._profile = self._mannequin_profile
-			self._presentation_profile = self._profile
-			self._preview_profile = self._profile
-			selected_profile = nil
-		end
-		self._spawned_profile = nil
+	if not item then
+		return
 	end
+
+	local player = self:_player()
+
+	if not player then
+		return
+	end
+
+	local played_profile = player:profile()
+	local base_profile = self._preview_profile or played_profile
+
+	if not base_profile then
+		return
+	end
+
+	local profile = ProfileUtils.create_mannequin_profile(item, base_profile)
+
+	if not profile or not profile.loadout then
+		return
+	end
+
+	self._preview_profile = profile
+	self._mannequin_loadout = profile.loadout
+	self._default_mannequin_loadout = table.clone_instance(self._mannequin_loadout)
+	self._mannequin_profile = table.clone_instance(profile)
+	self._mannequin_profile.loadout = self._mannequin_loadout
+
+	local player_profile = optional_specific_profile
+
+	if not player_profile then
+		-- Always start on the operative the player currently has selected, so both the preview and the operative cycle begin on the character being played
+		player_profile = mod.find_profile_by_character_id(current_profiles, played_profile) or played_profile
+	end
+
+	local allowed_profiles_list = {}
+	local item_archetypes = type(item.archetypes) == "table" and item.archetypes or nil
+	local num_profiles = current_profiles and #current_profiles or 0
+
+	if item_archetypes and num_profiles > 0 then
+		for i = 1, num_profiles do
+			local p = current_profiles[i]
+
+			if p and p.archetype and p.archetype.name and table.contains(item_archetypes, p.archetype.name) then
+				allowed_profiles_list[#allowed_profiles_list + 1] = p
+			end
+		end
+	end
+
+	local num_allowed_profiles = #allowed_profiles_list
+	local chosen_profile
+
+	if num_allowed_profiles > 0 then
+		if
+			item_archetypes
+			and player_profile
+			and player_profile.archetype
+			and player_profile.archetype.name
+			and table.contains(item_archetypes, player_profile.archetype.name)
+		then
+			chosen_profile = player_profile
+		elseif
+			item_archetypes
+			and played_profile
+			and played_profile.archetype
+			and played_profile.archetype.name
+			and table.contains(item_archetypes, played_profile.archetype.name)
+		then
+			chosen_profile = played_profile
+		elseif profile.archetype and profile.archetype.name then
+			for i = 1, num_allowed_profiles do
+				local p = allowed_profiles_list[i]
+
+				if p.archetype.name == profile.archetype.name then
+					chosen_profile = p
+					break
+				end
+			end
+		end
+
+		if not chosen_profile then
+			chosen_profile = allowed_profiles_list[1]
+		end
+	end
+
+	if chosen_profile and chosen_profile.loadout then
+		local gear_profile = table.clone_instance(chosen_profile)
+		self._default_gear_loadout = table.clone_instance(gear_profile.loadout)
+		self._gear_loadout = table.clone_instance(gear_profile.loadout)
+		gear_profile.loadout = self._gear_loadout
+		gear_profile.character_id = "cosmetics_view_character"
+		self._gear_profile = gear_profile
+		self._can_preview_with_gear = true
+		self._profile = chosen_profile
+		self._presentation_profile = self._profile
+		self._preview_profile = self._profile
+		selected_profile = chosen_profile
+	else
+		self._can_preview_with_gear = false
+		self._profile = self._mannequin_profile
+		self._presentation_profile = self._profile
+		self._preview_profile = self._profile
+		selected_profile = nil
+	end
+
+	self._spawned_profile = nil
 end
 
 mod._refresh_profiles = function(self)
+	if refreshing_profiles then
+		return
+	end
+
+	local data_service = Managers and Managers.data_service
+	local profiles_service = data_service and data_service.profiles
+
+	if not profiles_service or type(profiles_service.fetch_all_profiles) ~= "function" then
+		return
+	end
+
+	refreshing_profiles = true
 	self._wait_for_character_profiles_refresh = true
 
-	Managers.data_service.profiles
-		:fetch_all_profiles()
-		:next(function(profile_data)
-			self._wait_for_character_profiles_refresh = false
-			local profiles = profile_data.profiles
-			current_profiles = profiles
-		end)
-		:catch(function()
-			self._wait_for_character_profiles_refresh = false
-		end)
+	local promise = profiles_service:fetch_all_profiles()
+
+	if not promise then
+		refreshing_profiles = false
+		self._wait_for_character_profiles_refresh = false
+		return
+	end
+
+	local next_promise = promise:next(function(profile_data)
+		refreshing_profiles = false
+		self._wait_for_character_profiles_refresh = false
+
+		if profile_data and profile_data.profiles then
+			current_profiles = profile_data.profiles
+		end
+	end)
+
+	if not next_promise then
+		refreshing_profiles = false
+		self._wait_for_character_profiles_refresh = false
+		return
+	end
+
+	next_promise:catch(function()
+		refreshing_profiles = false
+		self._wait_for_character_profiles_refresh = false
+	end)
 end
 
 -- Add buttons to swap preview characters
 CosmeticsInspectView._setup_input_legend = function(self)
 	local context = self._context
-	local use_store_appearance = context.use_store_appearance
+	local use_store_appearance = context and context.use_store_appearance
 
 	self._input_legend_element = self:_add_element(ViewElementInputLegend, "input_legend", 50)
 
@@ -565,37 +676,46 @@ CosmeticsInspectView._setup_side_panel = function(self, element) end
 
 CosmeticsInspectView._destroy_side_panel = function(self) end
 
+local ARCHETYPE_SYMBOLS = {
+	veteran = "",
+	zealot = "",
+	psyker = "",
+	ogryn = "",
+	adamant = "",
+	broker = "",
+	cryptic = "",
+}
+
 mod.get_archetype_symbol = function(archetype)
-	local archetype_symbol = ""
-	if archetype.name == "veteran" then
-		archetype_symbol = ""
-	elseif archetype.name == "zealot" then
-		archetype_symbol = ""
-	elseif archetype.name == "psyker" then
-		archetype_symbol = ""
-	elseif archetype.name == "ogryn" then
-		archetype_symbol = ""
-	elseif archetype.name == "adamant" then
-		archetype_symbol = ""
-	elseif archetype.name == "broker" then
-		archetype_symbol = ""
-	elseif archetype.name == "cryptic" then
-		archetype_symbol = ""
+	if not archetype then
+		return ""
 	end
 
-	return archetype_symbol
+	return ARCHETYPE_SYMBOLS[archetype.name] or ""
 end
 
 local bundle_restrictions = {}
-local len_bundle_restrictions = 0
+local allowed_profiles = {}
 StoreItemDetailView._setup_side_panel = function(self, element)
 	if not self._weapon_preview then
+		local scenegraph = self._ui_scenegraph and self._ui_scenegraph.side_panel_area
+
+		if not scenegraph or not scenegraph.size then
+			return
+		end
+
 		self:_destroy_side_panel()
+
+		local max_width = scenegraph.size and scenegraph.size[1]
+
+		if type(max_width) ~= "number" then
+			return
+		end
 
 		local y_offset = 0
 		local scenegraph_id = "side_panel_area"
-		local max_width = self._ui_scenegraph[scenegraph_id].size[1]
 		local widgets = {}
+		local num_widgets = 0
 
 		self._side_panel_widgets = widgets
 
@@ -604,34 +724,43 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 				max_width,
 				0,
 			})
-			local widget = self:_create_widget(string.format("side_panel_widget_%d", #widgets), widget_definition)
+			local widget = self:_create_widget(string.format("side_panel_widget_%d", num_widgets), widget_definition)
 
-			widget.content.text = text
-			widget.offset[2] = y_offset
+			if widget.content then
+				widget.content.text = text
+			end
 
-			local widget_text_style = widget.style.text
-			local _, text_height = self:_text_size(text, widget_text_style, {
-				max_width,
-				math.huge,
-			})
+			if widget.offset then
+				widget.offset[2] = y_offset
+			end
 
-			y_offset = y_offset + text_height
-			widget.content.size[2] = text_height
-			widgets[#widgets + 1] = widget
+			local widget_text_style = widget.style and widget.style.text
+
+			if widget_text_style then
+				local _, text_height = self:_text_size(text, widget_text_style, {
+					max_width,
+					math.huge,
+				})
+
+				y_offset = y_offset + text_height
+
+				if widget.content and widget.content.size then
+					widget.content.size[2] = text_height
+				end
+			end
+
+			num_widgets = num_widgets + 1
+			widgets[num_widgets] = widget
 		end
 
 		local function _add_spacing(height)
 			y_offset = y_offset + height
 		end
 
-		local item
+		local item = element and element.item
 
-		if not item and element then
-			item = element.item
-		end
-
-		if not item and self._items then
-			item = self._items[1].item.__master_item
+		if not item then
+			item = preview_item(self)
 		end
 
 		local is_bundle = false
@@ -643,38 +772,45 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 			is_bundle = true
 		end
 
-		if is_bundle and #self._items > 1 then
-			bundle_restrictions = {}
+		local items = self._items
+		local num_items = items and #items or 0
+
+		if is_bundle and num_items > 1 then
+			table.clear(bundle_restrictions)
 			local restrictions_text
-			local present_restrictions
 			local hide_restrictions = false
 
-			-- Go through bundle items, and get the restrictions
-			for _, item_data in pairs(self._items) do
-				item = item_data.item
-				if item then
-					local properties_text = ItemUtils.item_property_text(item, true)
-					restrictions_text, present_restrictions = ItemUtils.restriction_text(item, true)
+			for i = 1, num_items do
+				local item_data = items[i]
+				local bundle_item = item_data and item_data.item
 
-					local slot_list = {}
-					if bundle_restrictions[restrictions_text] then
-						slot_list = bundle_restrictions[restrictions_text]
-					end
+				if bundle_item then
+					local restrictions, present_restrictions = ItemUtils.restriction_text(bundle_item, true)
 
 					local item_type
-					if item.__master_item then
-						item_type = item.__master_item.item_type
-					elseif item and item.slot_weapon_skin and item.slot_weapon_skin.__master_item then
-						item_type = item.slot_weapon_skin.__master_item.item_type
+
+					if bundle_item.__master_item then
+						item_type = bundle_item.__master_item.item_type
+					elseif bundle_item.slot_weapon_skin and bundle_item.slot_weapon_skin.__master_item then
+						item_type = bundle_item.slot_weapon_skin.__master_item.item_type
 						hide_restrictions = true
 					else
 						local real_item = item_data.real_item
-						if real_item and real_item.__master_item and real_item.__master_item.item_type then
+
+						if real_item and real_item.__master_item then
 							item_type = real_item.__master_item.item_type
 						end
 					end
 
-					if item_type then
+					if present_restrictions and restrictions and item_type then
+						restrictions_text = restrictions
+						local slot_list = bundle_restrictions[restrictions_text]
+
+						if not slot_list then
+							slot_list = {}
+							bundle_restrictions[restrictions_text] = slot_list
+						end
+
 						if item_type == "GEAR_HEAD" then
 							slot_list[#slot_list + 1] = Localize("slot_head")
 						elseif item_type == "GEAR_LOWERBODY" then
@@ -690,21 +826,20 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 							hide_restrictions = true
 						end
 					end
-					bundle_restrictions[restrictions_text] = slot_list
 				end
 			end
 
-			len_bundle_restrictions = 0
+			local num_restrictions = 0
 			local multi_restriction_text = ""
 
-			-- setup text to show bundle restrictions
 			for rest, slots in pairs(bundle_restrictions) do
-				len_bundle_restrictions = len_bundle_restrictions + 1
+				num_restrictions = num_restrictions + 1
+				local num_slots = #slots
 
-				for i, slot in pairs(slots) do
-					multi_restriction_text = "{#color(113,126,103)}" .. multi_restriction_text .. slot
+				for i = 1, num_slots do
+					multi_restriction_text = "{#color(113,126,103)}" .. multi_restriction_text .. slots[i]
 
-					if #slots > i then
+					if num_slots > i then
 						multi_restriction_text = multi_restriction_text .. ", "
 					end
 				end
@@ -715,35 +850,32 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 					.. "\n{#color(113,126,103)}"
 			end
 
-			-- If items in the bundle have different restrictions, then display "Item Dependendant"
 			if not hide_restrictions then
-				if len_bundle_restrictions > 1 then
-					if #widgets > 0 then
-						_add_spacing(24)
-					end
+				if num_widgets > 0 then
+					_add_spacing(24)
+				end
 
-					_add_text_widget(
-						StoreItemDetailViewDefinitions.item_sub_title_pass,
-						Utf8.upper(Localize("loc_item_equippable_on_header"))
-					)
-					_add_spacing(8)
+				_add_text_widget(
+					StoreItemDetailViewDefinitions.item_sub_title_pass,
+					Utf8.upper(Localize("loc_item_equippable_on_header"))
+				)
+				_add_spacing(8)
+
+				if num_restrictions > 1 then
 					_add_text_widget(StoreItemDetailViewDefinitions.item_text_pass, multi_restriction_text)
-				else
-					if #widgets > 0 then
-						_add_spacing(24)
-					end
-
-					_add_text_widget(
-						StoreItemDetailViewDefinitions.item_sub_title_pass,
-						Utf8.upper(Localize("loc_item_equippable_on_header"))
-					)
-					_add_spacing(8)
+				elseif restrictions_text then
 					_add_text_widget(StoreItemDetailViewDefinitions.item_text_pass, restrictions_text)
 				end
 
-				if self._previewed_with_gear then
-					-- add current operative
-					if #widgets > 0 then
+				local presentation_profile = self._presentation_profile
+
+				if
+					self._previewed_with_gear
+					and presentation_profile
+					and presentation_profile.archetype
+					and presentation_profile.name
+				then
+					if num_widgets > 0 then
 						_add_spacing(24)
 					end
 
@@ -752,23 +884,21 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 						Utf8.upper(Localize("loc_CVI_currently_showing"))
 					)
 					_add_spacing(8)
-					local text
-					local archetype_name = self._presentation_profile.archetype.name
-
-					local archetype = Archetypes[archetype_name]
-
+					local archetype = Archetypes[presentation_profile.archetype.name]
 					local archetype_symbol = mod.get_archetype_symbol(archetype)
-
-					text = string.format("%s %s", archetype_symbol, self._presentation_profile.name)
+					local text = string.format("%s %s", archetype_symbol, presentation_profile.name)
 
 					_add_text_widget(StoreItemDetailViewDefinitions.item_text_pass, text)
 				end
 			end
-			for i = 1, #widgets do
+
+			for i = 1, num_widgets do
 				local widget_offset = widgets[i].offset
 
-				widget_offset[1] = 48
-				widget_offset[2] = widget_offset[2] - y_offset
+				if widget_offset then
+					widget_offset[1] = 48
+					widget_offset[2] = widget_offset[2] - y_offset
+				end
 			end
 		end
 
@@ -782,7 +912,7 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 			end
 
 			if properties_text then
-				if #widgets > 0 then
+				if num_widgets > 0 then
 					_add_spacing(24)
 				end
 
@@ -795,7 +925,7 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 			end
 
 			if restrictions_text then
-				if #widgets > 0 then
+				if num_widgets > 0 then
 					_add_spacing(24)
 				end
 
@@ -807,9 +937,15 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 				_add_text_widget(StoreItemDetailViewDefinitions.item_text_pass, restrictions_text)
 			end
 
-			if self._previewed_with_gear then
-				-- add current operative
-				if #widgets > 0 then
+			local presentation_profile = self._presentation_profile
+
+			if
+				self._previewed_with_gear
+				and presentation_profile
+				and presentation_profile.archetype
+				and presentation_profile.name
+			then
+				if num_widgets > 0 then
 					_add_spacing(24)
 				end
 
@@ -818,22 +954,20 @@ StoreItemDetailView._setup_side_panel = function(self, element)
 					Utf8.upper(Localize("loc_CVI_currently_showing"))
 				)
 				_add_spacing(8)
-				local text
-				local archetype_name = self._presentation_profile.archetype.name
-
-				local archetype = Archetypes[archetype_name]
+				local archetype = Archetypes[presentation_profile.archetype.name]
 				local archetype_symbol = mod.get_archetype_symbol(archetype)
-
-				text = string.format("%s %s", archetype_symbol, self._presentation_profile.name)
+				local text = string.format("%s %s", archetype_symbol, presentation_profile.name)
 
 				_add_text_widget(StoreItemDetailViewDefinitions.item_text_pass, text)
 			end
 
-			for i = 1, #widgets do
+			for i = 1, num_widgets do
 				local widget_offset = widgets[i].offset
 
-				widget_offset[1] = 48
-				widget_offset[2] = widget_offset[2] - y_offset
+				if widget_offset then
+					widget_offset[1] = 48
+					widget_offset[2] = widget_offset[2] - y_offset
+				end
 			end
 		end
 	end
@@ -862,15 +996,10 @@ end
 
 mod.cycle_preview_operative = function(self)
 	local current_profile = self._presentation_profile
-	local class_name = self._presentation_profile and self._presentation_profile.archetype.name
-	local current_profile_position = 0
-	local new_profile
 
 	if not current_profiles then
 		mod._refresh_profiles(self)
 	end
-
-	local allowed_archetypes
 
 	-- disable swapping operatives on bundles with different item restrictions
 	local element = self._selected_element
@@ -883,112 +1012,73 @@ mod.cycle_preview_operative = function(self)
 		is_bundle = true
 	end
 
-	local item
-	if self._items then
-		if self._items[1].item and self._items[1].item.__master_item then
-			item = self._items[1].item.__master_item
-		elseif self._items[1].item then
-			item = self._items[1].item
-		elseif self._items[1].real_item and self._items[1].real_item.__master_item then
-			item = self._items[1].real_item.__master_item
-		end
-	elseif self._context and self._context.preview_item then
-		item = self._context.preview_item
-	elseif self._preview_item then
-		item = self._preview_item
+	local item = preview_item(self)
+	local master_item = item and item.__master_item
+	local item_archetypes = master_item and master_item.archetypes or (item and item.archetypes)
+
+	if item_archetypes and type(item_archetypes) ~= "table" then
+		item_archetypes = nil
 	end
 
-	-- set allowed characters for entire bundle (only characters that ALL items in the bundle can be shown on)
-	if is_bundle and item then
-		local temp_arch
-		if item then
-			if item and item.__master_item then
-				temp_arch = item.__master_item.archetypes
-			elseif item then
-				temp_arch = item.archetypes
-			end
-		elseif self._context and self._context.preview_item then
-			temp_arch = self._context.preview_item.archetypes
-		end
+	local allowed_archetypes
 
-		local common_class = {}
+	if item_archetypes and (not is_bundle or next(bundle_restrictions)) then
+		allowed_archetypes = item_archetypes
+	end
 
-		-- find common class between all restricted classes
-		for rest1, slots1 in pairs(bundle_restrictions) do
-			local all_contain = true
-			for rest, slots in pairs(bundle_restrictions) do
-				if string.find(rest, rest1) then
-				else
-					all_contain = false
-				end
-			end
+	if not allowed_archetypes then
+		return
+	end
 
-			if all_contain and temp_arch then
-				for i, class in pairs(temp_arch) do
-					if string.find(rest1:lower(), class:lower()) then
-						common_class[1] = class
-					end
-				end
-			end
+	table.clear(allowed_profiles)
+	local num_profiles = current_profiles and #current_profiles or 0
 
-			allowed_archetypes = temp_arch
+	for i = 1, num_profiles do
+		local profile = current_profiles[i]
+		local archetype_name = profile and profile.archetype and profile.archetype.name
+
+		if contains_value(archetype_name, allowed_archetypes) then
+			allowed_profiles[#allowed_profiles + 1] = profile
 		end
 	end
 
-	if not is_bundle then
-		if item then
-			if item.__master_item then
-				allowed_archetypes = item.__master_item.archetypes
-			elseif item then
-				allowed_archetypes = item.archetypes
+	local num_allowed_profiles = #allowed_profiles
+
+	if num_allowed_profiles == 0 then
+		return
+	end
+
+	-- Resume the cycle from whichever operative is currently being shown, so the
+	-- first press always advances from the operative the player has selected
+	local current_profile_position = 0
+
+	if current_profile and current_profile.name and current_profile.archetype and current_profile.archetype.name then
+		for i = 1, num_allowed_profiles do
+			local profile = allowed_profiles[i]
+
+			if
+				profile.name == current_profile.name
+				and profile.archetype
+				and profile.archetype.name == current_profile.archetype.name
+			then
+				current_profile_position = i
+				break
 			end
-		elseif self._context and self._context.preview_item then
-			allowed_archetypes = self._context.preview_item.archetypes
 		end
 	end
 
-	if allowed_archetypes then
-		local allowed_profiles = {}
-		if current_profiles then
-			for i, profile in pairs(current_profiles) do
-				local archetype_name = profile and profile.archetype and profile.archetype.name
+	if current_profile_position >= num_allowed_profiles then
+		current_profile_position = 1
+	else
+		current_profile_position = current_profile_position + 1
+	end
 
-				if contains_value(archetype_name, allowed_archetypes) then
-					allowed_profiles[#allowed_profiles + 1] = profile
-				end
-			end
-		end
+	local new_profile = allowed_profiles[current_profile_position]
 
-		if allowed_profiles then
-			-- Resume the cycle from whichever operative is currently being shown, so the
-			-- first press always advances from the operative the player has selected
-			if current_profile and current_profile.archetype then
-				for i = 1, #allowed_profiles do
-					if
-						allowed_profiles[i].name == current_profile.name
-						and allowed_profiles[i].archetype.name == current_profile.archetype.name
-					then
-						current_profile_position = i
-						break
-					end
-				end
-			end
-
-			if current_profile_position >= #allowed_profiles then
-				current_profile_position = 1
-			else
-				current_profile_position = current_profile_position + 1
-			end
-
-			-- find profile in list
-			new_profile = allowed_profiles[current_profile_position]
-
-			if new_profile then
-				self._preview_profile = new_profile
-				mod.display_cosmetics(self, hide_equipment, new_profile)
-				selected_profile = new_profile
-			end
-		end
+	if new_profile then
+		self._preview_profile = new_profile
+		mod.display_cosmetics(self, hide_equipment, new_profile)
+		selected_profile = new_profile
 	end
 end
 
@@ -1010,24 +1100,14 @@ mod.has_multiple_operatives = function(self)
 		return false
 	end
 
-	local has_multiple_operatives_of_same_class = false
-	local item
-	if self._items then
-		if self._items[1].item and self._items[1].item.__master_item then
-			item = self._items[1].item.__master_item
-		elseif self._items[1].item then
-			item = self._items[1].item
-		elseif self._items[1].real_item and self._items[1].real_item.__master_item then
-			item = self._items[1].real_item.__master_item
-		end
-	elseif self._context and self._context.preview_item then
-		item = self._context.preview_item
-	elseif self._preview_item then
-		item = self._preview_item
+	local item = preview_item(self)
+
+	if not item then
+		return false
 	end
 
 	-- Early return if item is a weapon trinket (not shown on characters)
-	if item and item.item_type == "weapon_trinket" then
+	if item.item_type == "WEAPON_TRINKET" then
 		return false
 	end
 
@@ -1042,91 +1122,25 @@ mod.has_multiple_operatives = function(self)
 		is_bundle = true
 	end
 
-	-- set allowed characters for entire bundle (only characters that ALL items in the bundle can be shown on)
-	if is_bundle and item then
-		local common_class = {}
-		-- find common class between all restricted classes
-		for rest1, slots1 in pairs(bundle_restrictions) do
-			local all_contain = true
-			for rest, slots in pairs(bundle_restrictions) do
-				if string.find(rest, rest1) then
-				else
-					all_contain = false
-				end
-			end
+	local master_item = item.__master_item
+	local item_archetypes = master_item and master_item.archetypes or item.archetypes
 
-			if all_contain and item.archetypes then
-				for i, class in pairs(item.archetypes) do
-					if string.find(rest1:lower(), class:lower()) then
-						common_class[1] = class
-					end
-				end
-			end
-		end
+	if type(item_archetypes) ~= "table" then
+		return false
+	end
 
-		if item then
-			local allowed_archetypes = item.archetypes
-			local allowed_characters = {}
+	if is_bundle then
+		local presentation_profile = self._presentation_profile
+		local presentation_archetype_name = presentation_profile
+			and presentation_profile.archetype
+			and presentation_profile.archetype.name
 
-			if allowed_archetypes then
-				if current_profiles then
-					for i, profile in pairs(current_profiles) do
-						local archetype_name = profile and profile.archetype and profile.archetype.name
-
-						if contains_value(archetype_name, allowed_archetypes) then
-							allowed_characters[#allowed_characters + 1] = profile
-						end
-					end
-				end
-
-				if allowed_characters then
-					if #allowed_characters > 1 then
-						has_multiple_operatives_of_same_class = true
-					end
-				end
-
-				local current_profile_is_allowed = false
-				for i, allowed_archetype in pairs(allowed_archetypes) do
-					if
-						self._presentation_profile
-						and self._presentation_profile.archetype.name == allowed_archetype
-					then
-						current_profile_is_allowed = true
-					end
-				end
-
-				if current_profile_is_allowed == false then
-					mod.cycle_preview_operative(self)
-				end
-			end
+		if not contains_value(presentation_archetype_name, item_archetypes) then
+			mod.cycle_preview_operative(self)
 		end
 	end
 
-	-- if isn't bundle then can do by single item
-	if item and not is_bundle then
-		local allowed_archetypes = item.archetypes
-		local allowed_characters = {}
-
-		if allowed_archetypes then
-			if current_profiles then
-				for i, profile in pairs(current_profiles) do
-					local archetype_name = profile and profile.archetype and profile.archetype.name
-
-					if contains_value(archetype_name, allowed_archetypes) then
-						allowed_characters[#allowed_characters + 1] = profile
-					end
-				end
-			end
-
-			if allowed_characters then
-				if #allowed_characters > 1 then
-					has_multiple_operatives_of_same_class = true
-				end
-			end
-		end
-	end
-
-	return has_multiple_operatives_of_same_class
+	return count_allowed_profiles(item_archetypes) > 1
 end
 
 StoreItemDetailView.has_multiple_operatives = function(self)
@@ -1139,18 +1153,14 @@ CosmeticsInspectView.has_multiple_operatives = function(self)
 	return mod.has_multiple_operatives(self)
 end
 
-local ANIMATION_SLOTS_MAP = {
-	slot_animation_emote_1 = true,
-	slot_animation_emote_2 = true,
-	slot_animation_emote_3 = true,
-	slot_animation_emote_4 = true,
-	slot_animation_emote_5 = true,
-	slot_animation_end_of_round = true,
-}
-
 StoreItemDetailView._should_show_inspect = function(self, element)
 	local appropriate_list = INSPECTABLE_ITEM_TYPES
-	local offer = element.offer
+	local offer = element and element.offer
+
+	if not offer then
+		return false
+	end
+
 	local is_bundle = not not offer.bundleInfo
 
 	if is_bundle then
@@ -1168,11 +1178,11 @@ StoreItemDetailView._should_show_inspect = function(self, element)
 end
 
 CosmeticsInspectView.toggle_equipment = function(self)
-	mod.toggle_equipment(self)
+	return mod.toggle_equipment(self)
 end
 
 StoreItemDetailView.toggle_equipment = function(self)
-	mod.toggle_equipment(self)
+	return mod.toggle_equipment(self)
 end
 
 mod.toggle_equipment = function(self)
@@ -1181,11 +1191,11 @@ mod.toggle_equipment = function(self)
 end
 
 CosmeticsInspectView.toggle_view_bundle = function(self)
-	mod.toggle_view_bundle(self)
+	return mod.toggle_view_bundle(self)
 end
 
 StoreItemDetailView.toggle_view_bundle = function(self)
-	mod.toggle_view_bundle(self)
+	return mod.toggle_view_bundle(self)
 end
 
 mod.toggle_view_bundle = function(self)
@@ -1194,16 +1204,21 @@ mod.toggle_view_bundle = function(self)
 end
 
 CosmeticsInspectView.show_toggle_equipment = function(self)
-	mod.show_toggle_equipment(self)
+	return mod.show_toggle_equipment(self)
 end
 
 StoreItemDetailView.show_toggle_equipment = function(self)
-	mod.show_toggle_equipment(self)
+	return mod.show_toggle_equipment(self)
 end
 
 mod.show_toggle_equipment = function(self, element)
 	local appropriate_list = INSPECTABLE_ITEM_TYPES
-	local offer = element.offer
+	local offer = element and element.offer
+
+	if not offer then
+		return false
+	end
+
 	local is_bundle = not not offer.bundleInfo
 
 	if is_bundle then
@@ -1221,39 +1236,41 @@ mod.show_toggle_equipment = function(self, element)
 end
 
 CosmeticsInspectView.show_toggle_view_bundle = function(self)
-	mod.show_toggle_view_bundle(self)
+	return mod.show_toggle_view_bundle(self)
 end
 
 StoreItemDetailView.show_toggle_view_bundle = function(self)
-	mod.show_toggle_view_bundle(self)
+	return mod.show_toggle_view_bundle(self)
 end
 
 local parent_bundle_offer
 mod.show_toggle_view_bundle = function(self, element)
-	local offer = element.offer
-	local is_bundle = not not offer.bundleInfo
+	local offer = element and element.offer
 
-	if is_bundle then
-		parent_bundle_offer = offer
-		return false
-	else
-		if parent_bundle_offer then
-			local isInParentBundle
-			if parent_bundle_offer.bundleInfo then
-				for i = 1, #parent_bundle_offer.bundleInfo do
-					if parent_bundle_offer.bundleInfo[i].offerId == offer.offerId then
-						isInParentBundle = true
-					end
-				end
-				if isInParentBundle then
-					return true
-				else
-					parent_bundle_offer = nil
-				end
-			else
-				parent_bundle_offer = nil
-			end
-		end
+	if not offer then
 		return false
 	end
+
+	if offer.bundleInfo then
+		parent_bundle_offer = offer
+		return false
+	end
+
+	if parent_bundle_offer then
+		local bundle_info = parent_bundle_offer.bundleInfo
+
+		if bundle_info then
+			for i = 1, #bundle_info do
+				local bundle_offer = bundle_info[i]
+
+				if bundle_offer and bundle_offer.offerId == offer.offerId then
+					return true
+				end
+			end
+		end
+
+		parent_bundle_offer = nil
+	end
+
+	return false
 end
